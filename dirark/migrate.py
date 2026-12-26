@@ -7,7 +7,7 @@ interruption before the swap leaves a working format-1 ark. The objects of all
 old tars stream through one packing, so frames and tars fill to their caps
 whatever the old tars' sizes: an object that fits a frame is held as bytes,
 since its unpacked file goes with its old tar, and a larger one gets a frame of
-its own that is written before the file goes.
+its own, written as it is added.
 """
 
 import os
@@ -111,7 +111,6 @@ def _migrate_local(
                     pack.add(bytes.fromhex(p.name), source, st.st_size)
                 if lost := len(wanted - stamps.keys()):
                     raise MigrationError(f"{name} lacks {lost} of its indexed objects")
-                pack.drain()
                 shutil.rmtree(unpacked)
             pack.commit()
             db.executemany(
