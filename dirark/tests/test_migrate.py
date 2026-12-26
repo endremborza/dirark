@@ -165,7 +165,6 @@ class TestMigrate(unittest.TestCase):
     def test_blob_store_reads_after_migration(self) -> None:
         root = self.tmp / "store"
         _format_1_ark(root / "ark", [{"": b"blob bytes"}])
-        (root / "staging").mkdir()
         with self.assertRaises(ArkFormatError):
             BlobStore(root).has("00" * 64)
         migrate_ark(str(root / "ark"), max_frame_mb=FRAME_MB)

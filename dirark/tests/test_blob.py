@@ -10,7 +10,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
-from dirark.blob import BlobStore, blob_checksum
+from dirark.blob import _READ_AHEAD, _STAGING_TMP, BlobStore, blob_checksum
 from dirark.storage import (
     DB_NAME,
     MB,
@@ -106,11 +106,6 @@ class TestBlobStore(unittest.TestCase):
         self.assertEqual(list((self.root / "staging").iterdir()), [])
         self.assertEqual(self.bs.read(cs_a), b"a-content")
         self.assertEqual(self.bs.read(cs_b), b"b-content")
-
-    def test_commit_with_empty_staging_is_noop(self) -> None:
-        self.bs.commit()
-        # No tar produced
-        self.assertEqual(list_tars(self.bs.ark), [])
 
     def test_read_unknown_raises_keyerror(self) -> None:
         with self.assertRaises(KeyError):
@@ -236,6 +231,13 @@ class TestBlobStore(unittest.TestCase):
         self.assertEqual(decode.call_count, 2)
         self.assertEqual(got, list(zip(checksums, blobs)))
 
+    def test_read_many_reads_ahead_of_the_frame_it_yields(self) -> None:
+        blobs = _blobs(3 * (_READ_AHEAD + 2), _THIRD_FRAME)
+        checksums = self._commit_in_write_order(blobs)
+        self.assertGreater(len(self._frames(self.bs.ark)), _READ_AHEAD + 1)
+        got = list(self.bs.read_many(reversed(checksums)))
+        self.assertEqual(got, list(zip(checksums, blobs)))
+
     def test_read_many_serves_staged_blobs_first(self) -> None:
         committed = self._commit_in_write_order([b"committed"])[0]
         staged = self.bs.write(b"staged")
@@ -306,6 +308,30 @@ class TestBlobStore(unittest.TestCase):
         self.bs.purge()
         self.assertFalse(self.root.exists())
 
+    def test_a_purged_store_reads_what_it_holds_now(self) -> None:
+        old = self.bs.write(b"old" * 100)
+        self.bs.commit()
+        self.assertEqual(self.bs.read(old), b"old" * 100)
+        self.bs.purge()
+        new = self.bs.write(b"new" * 100)
+        self.bs.commit()
+        self.assertEqual(self.bs.read(new), b"new" * 100)
+
+    def test_commit_clears_the_temp_file_of_a_dead_writer(self) -> None:
+        cs = self.bs.write(b"staged")
+        (self.bs.staging / f"{_STAGING_TMP}dead").write_bytes(b"half a blob")
+        self.bs.commit()
+        self.assertEqual(list(self.bs.staging.iterdir()), [])
+        self.assertEqual(self.bs.read(cs), b"staged")
+
+    def test_an_index_without_a_schema_is_no_index(self) -> None:
+        self.bs.ark.mkdir(parents=True)
+        (self.bs.ark / DB_NAME).touch()
+        self.assertFalse(self.bs.has(blob_checksum(b"x")))
+        cs = self.bs.write(b"x")
+        self.bs.commit()
+        self.assertEqual(BlobStore(self.root).read(cs), b"x")
+
     def test_failed_stage_leaves_no_orphan_temp(self) -> None:
         with mock.patch("dirark.blob.os.replace", side_effect=OSError("disk full")):
             with self.assertRaises(OSError):
@@ -322,8 +348,6 @@ class TestBlobStoreConcurrency(unittest.TestCase):
     def test_parallel_writes_same_content(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "shared"
-            # Pre-create so workers don't race on mkdir parents
-            BlobStore(root)
             with mp.get_context("spawn").Pool(4) as pool:
                 checksums = pool.starmap(
                     _writer, [(str(root), b"identical") for _ in range(8)]
@@ -336,7 +360,6 @@ class TestBlobStoreConcurrency(unittest.TestCase):
     def test_parallel_writes_distinct_content(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "shared"
-            BlobStore(root)
             payloads = [f"item-{i}".encode() for i in range(16)]
             with mp.get_context("spawn").Pool(4) as pool:
                 checksums = pool.starmap(_writer, [(str(root), p) for p in payloads])

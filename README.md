@@ -116,7 +116,7 @@ for key, data in store.read_many([checksum]):
     ...
 ```
 
-Constructing a `BlobStore` creates nothing: its `staging/` and `ark/` appear with the first write that needs them. Reading never writes: lookups go through a read-only connection to the index, so a store on a read-only mount reads like any other.
+Constructing a `BlobStore` creates nothing: its `staging/` and `ark/` appear with the first write that needs them (`push` is one: it creates the empty ark it pushes). Reading never writes: lookups go through a read-only connection to the index, so a store on a read-only mount reads like any other. The one exception is the journal of a writer that died mid-commit, which the next read rolls back.
 
 Checksums are computed with the same BLAKE2b-512 hashing used by `archive_dir`, so a blob and an archived file with identical content share a key and deduplicate against each other — including across `merge_from`.
 
