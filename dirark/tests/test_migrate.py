@@ -16,6 +16,7 @@ from dirark.storage import (
     DB_NAME,
     MAX_FRAME_MB,
     MAX_TAR_MB,
+    MB,
     SCHEMA_VERSION,
     ArkFormatError,
     list_tars,
@@ -83,6 +84,32 @@ class TestMigrate(unittest.TestCase):
         dest = self.tmp / "restored"
         restore_ark(self.ark, dest)
         self.assertEqual((dest / "sub" / "b.txt").read_bytes(), b"beta")
+
+    def test_small_tars_fill_frames_and_one_tar(self) -> None:
+        many = self.tmp / "many" / "many.ark.d"
+        size, per_frame, n_frames = MB // 10, 9, 3
+        files = [
+            {f"f{i}.bin": (i.to_bytes(4) * size)[:size]}
+            for i in range(per_frame * n_frames)
+        ]
+        _format_1_ark(many, files)
+        migrate_ark(str(many), max_frame_mb=1)
+        with closing(sqlite3.connect(many / DB_NAME)) as db:
+            frames = db.execute("SELECT count(*) FROM frames").fetchone()[0]
+        self.assertEqual((len(list_tars(many)), frames), (1, n_frames))
+        with ArkReader(many) as r:
+            for f in files:
+                for path, content in f.items():
+                    self.assertEqual(r.read_file(path), content)
+
+    def test_an_object_larger_than_a_frame_survives_its_tar(self) -> None:
+        big = self.tmp / "big" / "big.ark.d"
+        content = bytes(range(256)) * (MB // 256 + 1)
+        _format_1_ark(big, [{"big.bin": content}, {"small.txt": b"small"}])
+        migrate_ark(str(big), max_frame_mb=1)
+        with ArkReader(big) as r:
+            self.assertEqual(r.read_file("big.bin"), content)
+            self.assertEqual(r.read_file("small.txt"), b"small")
 
     def test_a_migrated_ark_is_left_alone(self) -> None:
         migrate_ark(str(self.ark))

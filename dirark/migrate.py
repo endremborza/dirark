@@ -3,7 +3,11 @@
 Format 1 indexed hex checksums against tar names and wrote each tar as one zstd
 stream. Migration re-packs every indexed object into tars numbered past every
 format-1 tar, then swaps the new index in and deletes the old tars, so an
-interruption before the swap leaves a working format-1 ark.
+interruption before the swap leaves a working format-1 ark. The objects of all
+old tars stream through one packing, so frames and tars fill to their caps
+whatever the old tars' sizes: an object that fits a frame is held as bytes,
+since its unpacked file goes with its old tar, and a larger one gets a frame of
+its own that is written before the file goes.
 """
 
 import os
@@ -20,6 +24,7 @@ from .storage import (
     DB_NAME,
     MAX_FRAME_MB,
     MAX_TAR_MB,
+    MB,
     SCHEMA_VERSION,
     Packer,
     digest_file,
@@ -72,6 +77,7 @@ def _migrate_local(
     old_tars = list_tars(ark)
     first = 1 + max((tar_index(t.name) for t in old_tars), default=0)
     stamps: dict[str, tuple[int, int]] = {}
+    frame_cap = max_frame_mb * MB
     prefix = f".{ark.name}-migrate-"
     with (
         tempfile.TemporaryDirectory(dir=ark.parent, prefix=prefix) as tars,
@@ -101,11 +107,13 @@ def _migrate_local(
                         raise MigrationError(f"{name}: {p.name} is corrupt")
                     st = p.stat()
                     stamps[p.name] = (st.st_mtime_ns, stat.S_IMODE(st.st_mode))
-                    pack.add(bytes.fromhex(p.name), p, st.st_size)
+                    source = p.read_bytes() if st.st_size <= frame_cap else p
+                    pack.add(bytes.fromhex(p.name), source, st.st_size)
                 if lost := len(wanted - stamps.keys()):
                     raise MigrationError(f"{name} lacks {lost} of its indexed objects")
-                pack.commit()
+                pack.drain()
                 shutil.rmtree(unpacked)
+            pack.commit()
             db.executemany(
                 "INSERT INTO files VALUES (?, ?, ?, ?)",
                 ((path, bytes.fromhex(cs), *stamps[cs]) for path, cs in files),

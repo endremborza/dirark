@@ -257,12 +257,17 @@ class Packer:
         """Write every pending frame, commit the index, tidy."""
         if self._pending.members:
             self._submit()
-        while self._queue:
-            self._append(self._queue.popleft())
+        self.drain()
         self.db.commit()
         if not self._index_only:
             self.tidy()
         self._resume()
+
+    def drain(self) -> None:
+        """Write every submitted frame; the frame still filling stays open, so a Path
+        source in it must outlive the call."""
+        while self._queue:
+            self._append(self._queue.popleft())
 
     def tidy(self) -> None:
         """Cut each tar back to its indexed end; delete tars the index does not use."""
