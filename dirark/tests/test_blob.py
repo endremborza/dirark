@@ -19,6 +19,7 @@ from dirark.storage import (
     locate,
     open_db,
     read_span,
+    read_spans,
 )
 
 _TEST_FRAME_MB = 1
@@ -28,6 +29,21 @@ _THIRD_FRAME = _TEST_FRAME_MB * MB // 3 - MB // 64
 
 def _blobs(n: int, size: int) -> list[bytes]:
     return [bytes([i]) * size for i in range(n)]
+
+
+def _tree(root: Path) -> dict[str, tuple[int, int]]:
+    return {
+        str(p.relative_to(root)): (p.stat().st_size, p.stat().st_mtime_ns)
+        for p in [root, *root.rglob("*")]
+    }
+
+
+def _set_writable(root: Path, writable: bool) -> None:
+    for p in [root, *root.rglob("*")]:
+        if p.is_dir():
+            p.chmod(0o755 if writable else 0o555)
+        else:
+            p.chmod(0o644 if writable else 0o444)
 
 
 class TestBlobStore(unittest.TestCase):
@@ -169,6 +185,69 @@ class TestBlobStore(unittest.TestCase):
         for ark in (merged.ark, tmp / "remote" / "ark", pulled.ark):
             self.assertEqual(len(self._frames(ark)), 3)
 
+    def test_reading_never_writes_into_the_store(self) -> None:
+        blobs = _blobs(6, _THIRD_FRAME)
+        checksums = self._commit_in_write_order(blobs)
+        staged = self.bs.write(b"staged")
+        before = _tree(self.root)
+        _set_writable(self.root, False)
+        try:
+            reader = BlobStore(self.root)
+            for c in [*checksums, *checksums]:
+                self.assertTrue(reader.has(c))
+                reader.read(c)
+            self.assertEqual(reader.read(staged), b"staged")
+            self.assertEqual(len(list(reader.read_many(checksums))), len(blobs))
+        finally:
+            _set_writable(self.root, True)
+        self.assertEqual(_tree(self.root), before)
+
+    def test_constructing_and_reading_an_absent_store_creates_nothing(self) -> None:
+        self.assertFalse(self.bs.has(blob_checksum(b"x")))
+        with self.assertRaises(KeyError):
+            self.bs.read(blob_checksum(b"x"))
+        self.assertEqual(list(self.bs.read_many([])), [])
+        self.bs.commit()
+        self.assertFalse(self.root.exists())
+
+    def test_a_store_that_committed_nothing_pushes_an_empty_ark(self) -> None:
+        remote = Path(self.tmpdir.name) / "remote"
+        self.bs.push(str(remote))
+        pulled = BlobStore(Path(self.tmpdir.name) / "pulled")
+        pulled.pull(str(remote))
+        self.assertFalse(pulled.has(blob_checksum(b"x")))
+
+    def test_reads_share_one_index_connection(self) -> None:
+        checksums = self._commit_in_write_order(_blobs(6, _THIRD_FRAME))
+        reader = BlobStore(self.root)
+        with mock.patch("sqlite3.connect", wraps=sqlite3.connect) as connect:
+            for c in checksums:
+                reader.read(c)
+            list(reader.read_many(checksums))
+        self.assertEqual(connect.call_count, 1)
+
+    def test_read_many_decodes_each_frame_once_in_any_order(self) -> None:
+        blobs = _blobs(6, _THIRD_FRAME)
+        checksums = self._commit_in_write_order(blobs)
+        self.assertEqual(len(self._frames(self.bs.ark)), 2)
+        asked = [checksums[i] for i in (5, 0, 3, 1, 4, 2, 0)]
+        with mock.patch("dirark.blob.read_spans", wraps=read_spans) as decode:
+            got = list(self.bs.read_many(asked))
+        self.assertEqual(decode.call_count, 2)
+        self.assertEqual(got, list(zip(checksums, blobs)))
+
+    def test_read_many_serves_staged_blobs_first(self) -> None:
+        committed = self._commit_in_write_order([b"committed"])[0]
+        staged = self.bs.write(b"staged")
+        got = list(self.bs.read_many([committed, staged]))
+        self.assertEqual(got, [(staged, b"staged"), (committed, b"committed")])
+
+    def test_read_many_refuses_an_unknown_checksum_before_yielding(self) -> None:
+        known = self.bs.write(b"known")
+        reads = self.bs.read_many([known, blob_checksum(b"unknown")])
+        with self.assertRaises(KeyError):
+            next(reads)
+
     def test_a_held_connection_sees_commits_of_another_instance(self) -> None:
         self.bs.write(b"first")
         self.bs.commit()
@@ -179,6 +258,7 @@ class TestBlobStore(unittest.TestCase):
         self.assertEqual(self.bs.read(cs), b"elsewhere")
 
     def test_a_format_1_store_names_the_migration(self) -> None:
+        self.bs.ark.mkdir(parents=True)
         db = sqlite3.connect(self.bs.ark / DB_NAME)
         db.execute("CREATE TABLE objects(checksum TEXT PRIMARY KEY, tar_name TEXT)")
         db.close()

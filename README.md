@@ -110,7 +110,13 @@ store.merge_from(BlobStore(Path("worker-0")))
 # Sync committed blobs with a store rooted at a remote path (staging stays local)
 store.push("user@host:/backups/cache")
 store.pull("user@host:/backups/cache")
+
+# Read many blobs in the order the ark holds them, each frame decoded once
+for key, data in store.read_many([checksum]):
+    ...
 ```
+
+Constructing a `BlobStore` creates nothing: its `staging/` and `ark/` appear with the first write that needs them. Reading never writes: lookups go through a read-only connection to the index, so a store on a read-only mount reads like any other.
 
 Checksums are computed with the same BLAKE2b-512 hashing used by `archive_dir`, so a blob and an archived file with identical content share a key and deduplicate against each other — including across `merge_from`.
 
@@ -143,7 +149,7 @@ Frames are independent so that one object can be read, and one frame merged, wit
 | `MAX_FRAME_MB` (`archive_dir`) | 123.6 MiB | 72 ms | 8.4 MiB | 44 ms |
 | `MAX_TAR_MB` (one frame per tar) | 120.2 MiB | 85 ms | 5.6 MiB | 54 ms |
 
-Code barely cares; repetitive data like versioned snapshots does, since a snapshot's repeats sit one snapshot back. `archive_dir` takes the middle row because its reads are occasional and restores stream whole tars anyway; `BlobStore` takes the first because aswan reads blobs one by one. `ArkReader` and `BlobStore` keep decoded frames within `READ_CACHE_MB`, so reads in write order decode each frame once. A frame over that budget is never held: each read decodes it from its start up to the object, which is why the last row's cold read looks cheap, and why every further read of it costs the same again. Format 1, which wrote each tar as a single stream, packed these corpora to 154.5 and 16.9 MiB and decoded a whole tar on every cold read.
+Code barely cares; repetitive data like versioned snapshots does, since a snapshot's repeats sit one snapshot back. `archive_dir` takes the middle row because its reads are occasional and restores stream whole tars anyway; `BlobStore` takes the first because aswan reads blobs one by one. `ArkReader` and `BlobStore` keep decoded frames within `READ_CACHE_MB`, so reads in write order decode each frame once. A frame over that budget is never held: each read decodes it from its start up to the object, which is why the last row's cold read looks cheap, and why every further read of it costs the same again. Reads in another order miss the cache, each decoding a whole frame for one object; `BlobStore.read_many` takes a batch in any order and yields it in storage order, decoding each frame once and only as far as its last requested object. Format 1, which wrote each tar as a single stream, packed these corpora to 154.5 and 16.9 MiB and decoded a whole tar on every cold read.
 
 ### Tar size
 
