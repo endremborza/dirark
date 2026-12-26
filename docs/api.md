@@ -50,8 +50,22 @@ Merge the committed blobs of the store rooted at `remote` into this one.
 ### `push(self, remote: str) -> None`
 Merge committed blobs into the store rooted at `remote`; staging stays.
 
+        A store that has committed nothing still pushes its empty ark, so the
+        remote always holds one to pull from.
+
 ### `read(self, checksum: str) -> bytes`
 Return bytes for `checksum`; raise KeyError if unknown.
+
+        The ark is looked up first, so a committed blob costs no staging lookup.
+
+### `read_many(self, checksums: collections.abc.Iterable[str]) -> collections.abc.Iterator[tuple[str, bytes]]`
+Yield (checksum, bytes) once per distinct checksum, in storage order.
+
+        Staged blobs come first, then committed ones in the order the ark holds
+        them: each frame is decoded once, only as far as its last requested blob,
+        _READ_AHEAD frames ahead of the one being yielded, and memory holds the
+        requested blobs of those frames alone. Lookups run in chunks. An unknown
+        checksum raises KeyError before anything is yielded.
 
 ### `write(self, data: bytes) -> str`
 Store `data`; return its blake2b checksum. Idempotent.
