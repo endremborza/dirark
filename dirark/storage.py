@@ -397,7 +397,7 @@ def open_db(path: Path, *, readonly: bool = False) -> sqlite3.Connection:
     journal of a writer that died mid-transaction, which takes a writable
     connection. Raises ArkFormatError for an index of another format version.
     """
-    db = _connect(path, readonly)
+    db = connect(path, readonly=readonly)
     try:
         version = db.execute("PRAGMA user_version").fetchone()[0]
     except sqlite3.OperationalError as e:
@@ -405,7 +405,7 @@ def open_db(path: Path, *, readonly: bool = False) -> sqlite3.Connection:
         if e.sqlite_errorname != _HOT_JOURNAL:
             raise
         _roll_back(path)
-        db = _connect(path, readonly)
+        db = connect(path, readonly=readonly)
         version = db.execute("PRAGMA user_version").fetchone()[0]
     empty = db.execute("SELECT 1 FROM sqlite_master").fetchone() is None
     if version == 0 and empty:
@@ -422,7 +422,10 @@ def open_db(path: Path, *, readonly: bool = False) -> sqlite3.Connection:
     return db
 
 
-def _connect(path: Path, readonly: bool) -> sqlite3.Connection:
+def connect(path: Path, *, readonly: bool = False) -> sqlite3.Connection:
+    """A connection to an index file of any format; a readonly one goes through a
+    `mode=ro` URI, so it never creates the file and a missing one raises
+    sqlite3.OperationalError."""
     if readonly:
         return sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
     return sqlite3.connect(path)

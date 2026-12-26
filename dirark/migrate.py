@@ -27,6 +27,7 @@ from .storage import (
     MB,
     SCHEMA_VERSION,
     Packer,
+    connect,
     digest_file,
     list_tars,
     open_db,
@@ -55,7 +56,8 @@ def migrate_ark(
     dir under work (the working directory by default), migrated there, and
     uploaded back. Every object is re-hashed against its checksum: a missing
     tar, a missing or corrupt object, or a path without content raises
-    MigrationError and leaves the ark as it was. A BlobStore's ark takes
+    MigrationError and leaves the ark as it was; a directory without an index
+    raises sqlite3.OperationalError and gets none. A BlobStore's ark takes
     max_frame_mb=dirark.blob.FRAME_MB.
     """
     host, colon, _ = ark.partition(":")
@@ -68,7 +70,7 @@ def migrate_ark(
 def _migrate_local(
     ark: Path, max_tar_mb: int, max_frame_mb: int, work: Path | None
 ) -> None:
-    with closing(sqlite3.connect(ark / DB_NAME)) as old:
+    with closing(connect(ark / DB_NAME, readonly=True)) as old:
         if _version(old) == SCHEMA_VERSION:
             return
         objects = dict(old.execute("SELECT checksum, tar_name FROM objects"))
@@ -148,7 +150,7 @@ def _migrate_remote(
     with tempfile.TemporaryDirectory(dir=work, prefix=".dirark-migrate-") as tmp:
         local = Path(tmp) / "ark"
         rsync("--mkpath", f"{remote}/{DB_NAME}", f"{local}/")
-        with closing(sqlite3.connect(local / DB_NAME)) as db:
+        with closing(connect(local / DB_NAME, readonly=True)) as db:
             if _version(db) == SCHEMA_VERSION:
                 return
         rsync(f"{remote}/", f"{local}/")

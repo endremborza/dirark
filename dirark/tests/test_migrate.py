@@ -142,6 +142,13 @@ class TestMigrate(unittest.TestCase):
             sorted(p.name for p in self.tmp.iterdir() if p.name.startswith(".")), []
         )
 
+    def test_a_directory_without_an_index_is_refused_and_left_alone(self) -> None:
+        empty = self.tmp / "empty.ark.d"
+        empty.mkdir()
+        with self.assertRaises(sqlite3.OperationalError):
+            migrate_ark(str(empty))
+        self.assertEqual(list(empty.iterdir()), [])
+
     def test_a_missing_tar_is_refused(self) -> None:
         list_tars(self.ark)[-1].unlink()
         self._assert_refused()
