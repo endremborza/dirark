@@ -36,7 +36,7 @@ Every file/blob is hashed with BLAKE2b and stored once as a tar member inside an
 ## Where the cost goes
 
 - Archiving: zstd at `ZSTD_ARGS` dominates, run `_COMPRESS_JOBS` frames at a time since zstd's own threads barely split one frame; hashing is threaded; a no-op re-run is one scandir walk plus chunked index lookups.
-- Reading: a cold read decodes one frame, or a frame over `READ_CACHE_MB` only up to its object (see the README table); `FrameCache` makes reads in write order decode each frame once; reads in any other order (a later aswan run's objects deduplicate against earlier runs') miss it, and `BlobStore.read_many` decodes each frame of a batch once whatever its order.
+- Reading: a cold read decodes one frame, or a frame over `READ_CACHE_MB` only up to its object (see the README table); `FrameCache` makes reads in write order decode each frame once; reads ranging over more frames than `READ_CACHE_MB` holds (a later aswan run's objects deduplicate against earlier runs') miss it, and `BlobStore.read_many` decodes each frame of a batch once whatever its order.
 - Sync and merge: tars and frames move as bytes; only mixed frames are decoded and re-packed. The full index still crosses the wire on every push and pull.
 - Memory: each compressing zstd holds about its frame's worth and up to `_COMPRESS_JOBS` run at once; a read holds one decoded frame, or for a frame over `READ_CACHE_MB` just its object (`read_span` stops decoding there); `read_many` holds only the requested objects of the frames it has decoding. Index lookups and merge diffs stay in SQLite, so outside `migrate_ark` (which loads the format-1 index) Python memory does not grow with ark size.
 
@@ -51,7 +51,7 @@ Every file/blob is hashed with BLAKE2b and stored once as a tar member inside an
 
 - **`push_ark` is not atomic** — two pushers racing on one remote can claim the same fresh tar name; the later upload overwrites the earlier one's objects.
 - **`BlobStore.commit()` excludes concurrent writers and readers** — `write` is atomic-staged and safe from many processes, but `commit` reopens the last frame and tidies tars, so it runs once workers have stopped (exactly how aswan calls it at `save_current`).
-- **`BlobStore.read` and `ArkReader` are not thread-safe** — each keeps its own `FrameCache`; give each reading thread its own instance.
+- **`BlobStore` reads and `ArkReader` are not thread-safe** — each keeps its own `FrameCache` and index connection; give each reading thread its own instance.
 - **Incremental archiving trusts size, mtime and mode** — an edit preserving all three is missed. Superseded content stays in the tars; nothing garbage-collects it.
 - **A source changing mid-archive raises `SourceChanged`** — its batch is rolled back, earlier batches stay committed.
 - **Format-1 arks are refused** with `ArkFormatError` until `dirark migrate` converts them; migration is one-way.
