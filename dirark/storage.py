@@ -14,8 +14,9 @@ import subprocess
 import tarfile
 import threading
 from collections import OrderedDict, deque
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import dataclass, field
 from itertools import batched
 from pathlib import Path
@@ -47,10 +48,11 @@ _SCHEMA = (
     "CREATE TABLE objects(checksum BLOB PRIMARY KEY, frame INTEGER NOT NULL,"
     " offset INTEGER NOT NULL, size INTEGER NOT NULL) WITHOUT ROWID",
 )
-_LOCATE = (
-    "SELECT f.tar, f.offset, f.raw, o.offset, o.size"
+_LOCATION = (
+    "f.tar, f.offset, f.raw, o.offset, o.size"
     " FROM objects o JOIN frames f ON f.id = o.frame"
 )
+_LOCATE = f"SELECT {_LOCATION}"
 
 Adopt = Literal["copy", "link", "move"]
 
@@ -424,6 +426,15 @@ def locate(db: sqlite3.Connection, checksum: bytes) -> Location | None:
     return Location(*row) if row else None
 
 
+def locate_many(
+    db: sqlite3.Connection, checksums: Sequence[bytes]
+) -> Iterator[tuple[bytes, Location]]:
+    """(checksum, Location) of each indexed checksum; unindexed ones are left out."""
+    sql = f"SELECT o.checksum, {_LOCATION} WHERE o.checksum IN ({{}})"
+    for checksum, *loc in query_in(db, sql, checksums):
+        yield checksum, Location(*loc)
+
+
 def locate_path(db: sqlite3.Connection, path: str) -> Location | None:
     join = "JOIN files fi ON fi.checksum = o.checksum"
     row = db.execute(f"{_LOCATE} {join} WHERE fi.path = ?", (path,)).fetchone()
@@ -432,15 +443,30 @@ def locate_path(db: sqlite3.Connection, path: str) -> Location | None:
 
 def read_span(tar: Path, offset: int, start: int, size: int) -> bytes:
     """Decode the frame at a tar's offset only as far as [start, start + size)."""
+    with closing(read_spans(tar, offset, [(start, size)])) as spans:
+        return next(spans)
+
+
+def read_spans(
+    tar: Path, offset: int, spans: Iterable[tuple[int, int]]
+) -> Generator[bytes]:
+    """Decode the frame at a tar's offset once, yielding each (start, size) span.
+
+    Spans ascend without overlapping; decoding stops after the last one, and
+    only the span being yielded is held in memory.
+    """
     with open(tar, "rb") as f:
         f.seek(offset)
         with subprocess.Popen(
             ["zstd", "-qdc"], stdin=f, stdout=subprocess.PIPE
         ) as proc:
             assert proc.stdout is not None
+            pos = 0
             try:
-                copy_exact(proc.stdout, start, None)
-                return read_exact(proc.stdout, size)
+                for start, size in spans:
+                    copy_exact(proc.stdout, start - pos, None)
+                    yield read_exact(proc.stdout, size)
+                    pos = start + size
             finally:
                 proc.kill()
 
