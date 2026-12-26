@@ -20,7 +20,7 @@ class ArkReader:
     def __init__(self, ark_dir: Path) -> None:
         """Open an ark for reading."""
         self._ark_dir = ark_dir
-        self._db = open_db(ark_dir / DB_NAME)
+        self._db = open_db(ark_dir / DB_NAME, readonly=True)
         self._frames = FrameCache()
 
     def __enter__(self) -> "ArkReader":

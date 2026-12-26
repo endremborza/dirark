@@ -57,6 +57,11 @@ class TestPrimitives(unittest.TestCase):
         db.close()
         self.assertLessEqual({"files", "frames", "objects"}, tables)
 
+    def test_a_readonly_open_creates_no_index(self) -> None:
+        with self.assertRaises(sqlite3.OperationalError):
+            open_db(self.tmp / DB_NAME, readonly=True)
+        self.assertEqual(list(self.tmp.iterdir()), [])
+
     def test_open_db_refuses_a_format_1_index(self) -> None:
         db = sqlite3.connect(self.tmp / DB_NAME)
         db.execute("CREATE TABLE objects(checksum TEXT PRIMARY KEY, tar_name TEXT)")

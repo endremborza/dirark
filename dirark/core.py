@@ -102,7 +102,7 @@ def restore_ark(ark_dir: Path, dest_dir: Path) -> None:
     dest_dir is only created if there are files to restore.
     Missing tars or objects produce warnings but do not abort the restore.
     """
-    db = open_db(ark_dir / DB_NAME)
+    db = open_db(ark_dir / DB_NAME, readonly=True)
     if db.execute("SELECT 1 FROM files LIMIT 1").fetchone() is None:
         print("No files found to restore in the archive.")
         db.close()

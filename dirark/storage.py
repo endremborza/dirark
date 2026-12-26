@@ -377,7 +377,7 @@ def digest_bytes(data: bytes) -> bytes:
     return hashlib.blake2b(data).digest()
 
 
-def open_db(path: Path) -> sqlite3.Connection:
+def open_db(path: Path, *, readonly: bool = False) -> sqlite3.Connection:
     """Open an ark index, creating the schema in a new one.
 
     Tables:
@@ -385,11 +385,18 @@ def open_db(path: Path) -> sqlite3.Connection:
         frames(id PK, tar, offset, length, raw)    -- a frame's span of a tar
         objects(checksum PK, frame, offset, size)  -- content → span of a frame
 
-    Raises ArkFormatError for an index of another format version.
+    A readonly connection opens an existing index and never writes the ark, so
+    reads work on a read-only mount and a missing index raises
+    sqlite3.OperationalError. Raises ArkFormatError for an index of another
+    format version.
     """
-    db = sqlite3.connect(path)
+    if readonly:
+        db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+    else:
+        db = sqlite3.connect(path)
     version = db.execute("PRAGMA user_version").fetchone()[0]
-    if version == 0 and db.execute("SELECT 1 FROM sqlite_master").fetchone() is None:
+    empty = db.execute("SELECT 1 FROM sqlite_master").fetchone() is None
+    if version == 0 and empty and not readonly:
         for statement in _SCHEMA:
             db.execute(statement)
         db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
@@ -402,7 +409,7 @@ def open_db(path: Path) -> sqlite3.Connection:
 
 def attach(db: sqlite3.Connection, path: Path) -> None:
     """Attach another ark's index as schema `s`, after checking its format."""
-    open_db(path).close()
+    open_db(path, readonly=True).close()
     db.execute("ATTACH DATABASE ? AS s", (str(path),))
 
 
