@@ -121,7 +121,8 @@ Re-pack a format-1 ark in place; a current-format ark is left alone.
     dir under work (the working directory by default), migrated there, and
     uploaded back. Every object is re-hashed against its checksum: a missing
     tar, a missing or corrupt object, or a path without content raises
-    MigrationError and leaves the ark as it was. A BlobStore's ark takes
+    MigrationError and leaves the ark as it was; a directory without an index
+    raises sqlite3.OperationalError and gets none. A BlobStore's ark takes
     max_frame_mb=dirark.blob.FRAME_MB.
 
 ## `pull_ark(remote: str, local_ark: pathlib.Path, *, max_tar_mb: int = 256, max_frame_mb: int = 64) -> None`
