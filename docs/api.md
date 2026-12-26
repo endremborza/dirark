@@ -34,7 +34,8 @@ Read and return the raw bytes of an archived file.
 Content-addressed byte storage over a dirark ark.
 
 ### `commit(self) -> None`
-Pack staged blobs into the ark in write order; clear staging.
+Pack staged blobs into the ark in write order; clear staging, the temp
+        files of writers that died included.
 
 ### `has(self, checksum: str) -> bool`
 Return True if `checksum` is staged or committed.
@@ -107,7 +108,8 @@ Merge all objects and file mappings from src_ark into dst_ark.
     all lacks is copied whole, a frame whose objects dst all lacks is copied
     byte for byte, and only the missing objects of other frames are re-packed.
     New tars are numbered past every tar dst's index references, so dst may be
-    an index-only copy of a remote ark.
+    an index-only copy of a remote ark. A src_ark without an index raises
+    sqlite3.OperationalError.
 
 ## `migrate_ark(ark: str, *, max_tar_mb: int = 256, max_frame_mb: int = 64, work: pathlib.Path | None = None) -> None`
 Re-pack a format-1 ark in place; a current-format ark is left alone.
@@ -139,9 +141,11 @@ Merge local_ark into the ark at remote via rsync, creating it if absent.
     one per machine) can all push to one remote. Concurrent pushes are not safe:
     both can claim the same fresh tar name.
     remote may be a local path string or an SSH target (user@host:/path).
+    A local_ark without an index raises sqlite3.OperationalError.
 
 ## `restore_ark(ark_dir: pathlib.Path, dest_dir: pathlib.Path) -> None`
 Restore all files from an ark to dest_dir, with their mode and mtime.
 
     dest_dir is only created if there are files to restore.
-    Missing tars or objects produce warnings but do not abort the restore.
+    Missing tars or objects produce warnings but do not abort the restore; a
+    directory without an index raises sqlite3.OperationalError.
