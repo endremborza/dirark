@@ -18,7 +18,7 @@ class ArkReader:
     """
 
     def __init__(self, ark_dir: Path) -> None:
-        """Open an ark for reading."""
+        """Open an ark for reading; without an index, sqlite3.OperationalError."""
         self._ark_dir = ark_dir
         self._db = open_db(ark_dir / DB_NAME, readonly=True)
         self._frames = FrameCache()

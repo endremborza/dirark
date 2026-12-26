@@ -45,6 +45,7 @@ def push_ark(
     one per machine) can all push to one remote. Concurrent pushes are not safe:
     both can claim the same fresh tar name.
     remote may be a local path string or an SSH target (user@host:/path).
+    A local_ark without an index raises sqlite3.OperationalError.
     """
     with _beside(local_ark, "push") as staged:
         rsync("--mkpath", f"{staged}/", f"{remote}/")
@@ -98,7 +99,8 @@ def merge_arks(
     all lacks is copied whole, a frame whose objects dst all lacks is copied
     byte for byte, and only the missing objects of other frames are re-packed.
     New tars are numbered past every tar dst's index references, so dst may be
-    an index-only copy of a remote ark.
+    an index-only copy of a remote ark. A src_ark without an index raises
+    sqlite3.OperationalError.
     """
     _merge(src_ark, dst_ark, "copy", max_tar_mb, max_frame_mb)
 

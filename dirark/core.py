@@ -100,7 +100,8 @@ def restore_ark(ark_dir: Path, dest_dir: Path) -> None:
     """Restore all files from an ark to dest_dir, with their mode and mtime.
 
     dest_dir is only created if there are files to restore.
-    Missing tars or objects produce warnings but do not abort the restore.
+    Missing tars or objects produce warnings but do not abort the restore; a
+    directory without an index raises sqlite3.OperationalError.
     """
     db = open_db(ark_dir / DB_NAME, readonly=True)
     if db.execute("SELECT 1 FROM files LIMIT 1").fetchone() is None:

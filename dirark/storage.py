@@ -53,6 +53,8 @@ _LOCATION = (
     " FROM objects o JOIN frames f ON f.id = o.frame"
 )
 _LOCATE = f"SELECT {_LOCATION}"
+# what a read-only connection raises on the journal of a writer that died
+_HOT_JOURNAL = "SQLITE_READONLY_ROLLBACK"
 
 Adopt = Literal["copy", "link", "move"]
 
@@ -393,17 +395,26 @@ def open_db(path: Path, *, readonly: bool = False) -> sqlite3.Connection:
         objects(checksum PK, frame, offset, size)  -- content → span of a frame
 
     A readonly connection opens an existing index and never writes the ark, so
-    reads work on a read-only mount and a missing index raises
-    sqlite3.OperationalError. Raises ArkFormatError for an index of another
-    format version.
+    reads work on a read-only mount, and a missing index, or one without a
+    schema, raises sqlite3.OperationalError. Its one write is rolling back the
+    journal of a writer that died mid-transaction, which takes a writable
+    connection. Raises ArkFormatError for an index of another format version.
     """
-    if readonly:
-        db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
-    else:
-        db = sqlite3.connect(path)
-    version = db.execute("PRAGMA user_version").fetchone()[0]
+    db = _connect(path, readonly)
+    try:
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+    except sqlite3.OperationalError as e:
+        db.close()
+        if e.sqlite_errorname != _HOT_JOURNAL:
+            raise
+        _roll_back(path)
+        db = _connect(path, readonly)
+        version = db.execute("PRAGMA user_version").fetchone()[0]
     empty = db.execute("SELECT 1 FROM sqlite_master").fetchone() is None
-    if version == 0 and empty and not readonly:
+    if version == 0 and empty:
+        if readonly:
+            db.close()
+            raise sqlite3.OperationalError(f"{path} holds no index")
         for statement in _SCHEMA:
             db.execute(statement)
         db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
@@ -412,6 +423,18 @@ def open_db(path: Path, *, readonly: bool = False) -> sqlite3.Connection:
         db.close()
         raise ArkFormatError(path, version or 1, f"dirark migrate {path.parent}")
     return db
+
+
+def _connect(path: Path, readonly: bool) -> sqlite3.Connection:
+    if readonly:
+        return sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+    return sqlite3.connect(path)
+
+
+def _roll_back(path: Path) -> None:
+    """Roll back a dead writer's journal: a writable connection's first read does."""
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("PRAGMA user_version").fetchone()
 
 
 def attach(db: sqlite3.Connection, path: Path) -> None:

@@ -5,8 +5,10 @@ import os
 import pickle
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
@@ -31,6 +33,16 @@ from dirark.storage import (
     read_span,
     tar_name,
 )
+
+# a writer that dies with its transaction spilled to the index: a hot journal
+_DIE_MID_TRANSACTION = """
+import os, signal, sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.execute("PRAGMA cache_size = 1")
+insert = "INSERT INTO frames(tar, offset, length, raw) VALUES (1, ?, 1, 1)"
+db.executemany(insert, ((i,) for i in range(5000)))
+os.kill(os.getpid(), signal.SIGKILL)
+"""
 
 
 def _blob(i: int, size: int) -> bytes:
@@ -61,6 +73,23 @@ class TestPrimitives(unittest.TestCase):
         with self.assertRaises(sqlite3.OperationalError):
             open_db(self.tmp / DB_NAME, readonly=True)
         self.assertEqual(list(self.tmp.iterdir()), [])
+
+    def test_a_readonly_open_refuses_an_index_without_a_schema(self) -> None:
+        (self.tmp / DB_NAME).touch()
+        with self.assertRaises(sqlite3.OperationalError):
+            open_db(self.tmp / DB_NAME, readonly=True)
+        self.assertEqual((self.tmp / DB_NAME).stat().st_size, 0)
+
+    def test_a_readonly_open_rolls_back_a_dead_writers_journal(self) -> None:
+        path = self.tmp / DB_NAME
+        open_db(path).close()
+        subprocess.run([sys.executable, "-c", _DIE_MID_TRANSACTION, str(path)])
+        journal = path.with_name(f"{DB_NAME}-journal")
+        self.assertTrue(journal.exists())
+        with closing(open_db(path, readonly=True)) as db:
+            frames = db.execute("SELECT count(*) FROM frames").fetchone()[0]
+        self.assertEqual(frames, 0)
+        self.assertFalse(journal.exists())
 
     def test_open_db_refuses_a_format_1_index(self) -> None:
         db = sqlite3.connect(self.tmp / DB_NAME)
