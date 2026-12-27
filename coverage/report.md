@@ -11,8 +11,8 @@
 | dirark/tests/test\_blob.py    |      291 |        3 |     99% |
 | dirark/tests/test\_core.py    |      236 |        0 |    100% |
 | dirark/tests/test\_init.py    |        3 |        0 |    100% |
-| dirark/tests/test\_migrate.py |      124 |        0 |    100% |
+| dirark/tests/test\_migrate.py |      130 |        0 |    100% |
 | dirark/tests/test\_reader.py  |       55 |        0 |    100% |
 | dirark/tests/test\_storage.py |      164 |        0 |    100% |
 | dirark/tests/test\_sync.py    |      201 |        0 |    100% |
-| **TOTAL**                     | **1912** |   **35** | **98%** |
+| **TOTAL**                     | **1918** |   **35** | **98%** |
