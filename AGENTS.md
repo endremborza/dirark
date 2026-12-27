@@ -6,7 +6,7 @@ Content-addressed directory archival: BLAKE2b-keyed storage in framed zstd tars 
 
 1. Storage size, compute time and memory per archived byte. Performance claims are settled by measurement (ubemmer's `dirark` suite, outside this repo: `ubemmer compare dirark` judges a change against its baseline), never asserted; the README's *Trade-offs* section records the measured knobs.
 2. A near-empty dependency tree: the heavy lifting runs in system binaries (`zstd`, `rsync`, `tar` for format-1 migration) and C-backed stdlib (`hashlib`, `sqlite3`); Python only orchestrates.
-3. A stable on-disk contract: an ark is `index.sqlite` + `data-NNNNN.tar.zst`, each tar readable by plain `tar -I zstd -xf`. Changing it bumps `SCHEMA_VERSION` with a minor release and ships a `dirark migrate` path from the format before; consumers pin a minor, so an ark changes format only when its owner raises the pin and migrates it.
+3. A stable on-disk contract: an ark is `index.sqlite` + `data-NNNNN.tar.zst`, each tar readable by plain `tar -I zstd -xf`. Changing it bumps `SCHEMA_VERSION` with a minor release; consumers pin a minor, so an ark changes format only when its owner raises the pin and migrates it.
 
 ## Where to look
 
@@ -26,6 +26,7 @@ Every file/blob is hashed with BLAKE2b and stored once as a tar member inside an
 
 ## Invariants
 
+- **A migration lives for one release.** The release that changes a stored format ships the migration from the format before it, in a module and a command of its own that no read or write path imports; the library's next release deletes them. PyPI keeps the release that has it, so the migration still runs pinned (`uvx dirark==<that version> migrate <ark>`), and the error refusing the old format names that pinned command.
 - A tar is its indexed frames tiled from offset 0 in offset order; bytes past the last indexed frame are crash leftovers or a reopened frame's old copy, and `Packer.tidy` cuts them. `restore_ark` relies on the tiling (it verifies each member's header).
 - Frames are never rewritten in place: a reopened frame is re-encoded into a fresh tar and its row repointed, so a crash before the index commit loses nothing.
 - Tars carry no end-of-archive blocks; appending a frame is a plain append.
